@@ -56,6 +56,8 @@ public class FmNative {
     native int setRds(boolean on);
 
     // --- public wrappers used by the engine ---
+    public boolean openDevice() { return openDev(); }
+    public boolean powerOn(float mhz) { return powerUp(mhz); }
     public boolean powerUpFm(float mhz) { return openDev() && powerUp(mhz); }
     public boolean powerDownFm() { return powerDown(0) && closeDev(); }
     public boolean tuneFm(float mhz) { return tune(mhz); }

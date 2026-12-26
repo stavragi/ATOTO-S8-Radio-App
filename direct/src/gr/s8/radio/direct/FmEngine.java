@@ -1,6 +1,7 @@
 package gr.s8.radio.direct;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -10,10 +11,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Drives the tuner directly through the system libfmjni.so, with no factory app involved. Audio still goes
- * the way it already works on this unit: we hold the radio appId on com.syu.ms (the MCU routes FM audio),
- * which on this ARM-radio platform is all the routing that is needed. Every native step is recorded so the
- * first on-device run tells us exactly what the hardware accepts.
+ * Drives the tuner directly through the system libfmjni.so, with no factory app involved. Audio routes the
+ * way it already works on this unit: holding the radio appId on com.syu.ms, which makes the MCU switch FM
+ * audio in (on this ARM-radio platform that is the whole routing).
+ *
+ * Because a wrong call into a native library crashes the whole process (no Java catch can stop that), nothing
+ * runs on its own: the user presses "start", and every step writes a breadcrumb to disk BEFORE it runs, so if
+ * the process dies the next launch shows exactly which native call did it. Java-level errors (a missing symbol
+ * throws UnsatisfiedLinkError) are caught and shown.
  */
 final class FmEngine implements MsClient.Listener {
     interface Listener { void onFm(); }
@@ -22,17 +27,19 @@ final class FmEngine implements MsClient.Listener {
 
     private final FmNative fm = FmNative.getInstance();
     private final MsClient ms;
+    private final SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Handler bg;
     private final Listener listener;
     private final Map<String, String> diag = new LinkedHashMap<String, String>();
 
-    int station = 8750;      // 87.5 .. 108.0 MHz
-    boolean powered, muted, rds = true, appId;
+    int station = 8750;
+    boolean powered, muted, rds = true, appId, audioClaimed;
     String ps = "", text = "";
 
     FmEngine(Context c, Listener listener) {
         this.listener = listener;
+        this.prefs = c.getSharedPreferences("direct", 0);
         this.ms = new MsClient(c, this);
         HandlerThread t = new HandlerThread("fm");
         t.start();
@@ -40,6 +47,13 @@ final class FmEngine implements MsClient.Listener {
     }
 
     float mhz() { return station / 100f; }
+
+    /** What was in flight if a previous run crashed the process; empty once a run finishes cleanly. */
+    String lastCrumb() { return prefs.getString("crumb", ""); }
+    String lastCrash() { return prefs.getString("crash", ""); }
+    void clearCrash() { prefs.edit().remove("crash").remove("crumb").apply(); }
+
+    private void crumb(String s) { prefs.edit().putString("crumb", s).commit(); }
 
     String diagnostics() {
         StringBuilder b = new StringBuilder();
@@ -51,7 +65,7 @@ final class FmEngine implements MsClient.Listener {
 
     private void note(String k, String v) {
         synchronized (diag) { diag.put(k, v); }
-        ui.post(new Runnable() { public void run() { listener.onFm(); } });
+        changed();
     }
 
     private void changed() { ui.post(new Runnable() { public void run() { listener.onFm(); } }); }
@@ -59,58 +73,88 @@ final class FmEngine implements MsClient.Listener {
     void connect() { ms.start(); }
 
     void release() {
-        bg.post(new Runnable() { public void run() {
-            try { fm.powerDownFm(); } catch (Throwable ignored) {}
-        }});
+        if (audioClaimed) { try { ms.main(MsClient.C_APP_ID, MsClient.APP_NONE); } catch (Throwable ignored) {} }
+        bg.post(new Runnable() { public void run() { try { if (powered) fm.powerDownFm(); } catch (Throwable ignored) {} }});
         ms.stop();
     }
 
+    /** Claim FM audio only when asked (opening the app should not cut whatever is playing). */
+    void claimAudio() {
+        audioClaimed = true;
+        bg.post(new Runnable() { public void run() {
+            try { ms.main(MsClient.C_APP_ID, MsClient.APP_RADIO); note("appId (ήχος)", "ζητήθηκε"); }
+            catch (Throwable t) { note("appId (ήχος)", "EXC " + t); }
+        }});
+    }
+
+    /** The staged power-up sequence; each native step is isolated so a crash is localizable. */
     void start() {
         bg.post(new Runnable() { public void run() {
             note("lib libfmjni", fm.loaded() ? "φορτώθηκε" : "ΑΠΕΤΥΧΕ: " + fm.loadError());
-            if (!fm.loaded()) return;
-            ms.main(MsClient.C_APP_ID, MsClient.APP_RADIO); // claim FM audio (MCU routes it)
-            try { note("powerUp " + mhz(), String.valueOf(powered = fm.powerUpFm(mhz()))); }
-            catch (Throwable t) { note("powerUp", "EXC " + t); }
-            if (!powered) return;
+            if (!fm.loaded()) { crumb("done (no lib)"); return; }
+
+            crumb("openDev");
+            boolean dev = false;
+            try { dev = fm.openDevice(); note("openDev", String.valueOf(dev)); }
+            catch (Throwable t) { note("openDev", "EXC " + t); crumb("openDev EXC"); return; }
+            if (!dev) { crumb("done (openDev=false)"); return; }
+
+            crumb("powerUp " + mhz());
+            try { powered = fm.powerOn(mhz()); note("powerUp " + mhz(), String.valueOf(powered)); }
+            catch (Throwable t) { note("powerUp", "EXC " + t); crumb("powerUp EXC"); return; }
+            if (!powered) { crumb("done (powerUp=false)"); return; }
+
+            crumb("tune " + mhz());
+            try { note("tune " + mhz(), String.valueOf(fm.tuneFm(mhz()))); } catch (Throwable t) { note("tune", "EXC " + t); }
+
+            crumb("rdsSupport");
             try { note("rdsSupport", String.valueOf(fm.rdsSupported())); } catch (Throwable t) { note("rdsSupport", "EXC " + t); }
+            crumb("rdsEnable");
             try { fm.rdsEnable(rds); } catch (Throwable ignored) {}
+            crumb("mute");
             try { fm.mute(muted); } catch (Throwable ignored) {}
+
+            crumb("done ok");
             poll();
         }});
     }
 
     void tune(final int s) {
         station = Math.max(LOW, Math.min(HIGH, s));
+        prefs.edit().putInt("last", station).apply();
         changed();
+        if (!powered) return;
         bg.post(new Runnable() { public void run() {
-            ms.main(MsClient.C_APP_ID, MsClient.APP_RADIO);
-            try {
-                if (!powered) { powered = fm.powerUpFm(mhz()); note("powerUp " + mhz(), String.valueOf(powered)); }
-                else note("tune " + mhz(), String.valueOf(fm.tuneFm(mhz())));
-            } catch (Throwable t) { note("tune", "EXC " + t); }
+            crumb("tune " + mhz());
+            try { note("tune " + mhz(), String.valueOf(fm.tuneFm(mhz()))); crumb("done ok"); }
+            catch (Throwable t) { note("tune", "EXC " + t); }
         }});
     }
 
     void step(int dir) { int s = station + dir * STEP; if (s > HIGH) s = LOW; if (s < LOW) s = HIGH; tune(s); }
 
     void seek(final boolean up) {
+        if (!powered) return;
         bg.post(new Runnable() { public void run() {
+            crumb("seek");
             try {
                 float[] r = fm.seekFm(mhz(), up);
                 note("seek", r == null ? "null" : java.util.Arrays.toString(r));
                 if (r != null && r.length > 0 && r[0] > 80f) { station = Math.round(r[0] * 100); changed(); }
+                crumb("done ok");
             } catch (Throwable t) { note("seek", "EXC " + t); }
         }});
     }
 
     void setMuted(final boolean m) {
         muted = m; changed();
+        if (!powered) return;
         bg.post(new Runnable() { public void run() { try { fm.mute(m); } catch (Throwable ignored) {} }});
     }
 
     void setRds(final boolean on) {
         rds = on; changed();
+        if (!powered) return;
         bg.post(new Runnable() { public void run() { try { fm.rdsEnable(on); } catch (Throwable ignored) {} }});
     }
 
@@ -120,8 +164,8 @@ final class FmEngine implements MsClient.Listener {
         bg.removeCallbacks(poller);
         if (powered && rds) {
             try {
-                String p = ascii(30, "PSname");
-                String t = ascii(31, "Text");
+                String p = ascii(FmNative.CMD_30_RDSGETPS, "PSname");
+                String t = ascii(FmNative.CMD_31_RDSGETTEXT, "Text");
                 if (!p.isEmpty() || !t.isEmpty()) { ps = p; text = t; changed(); }
             } catch (Throwable ignored) {}
         }
@@ -138,16 +182,14 @@ final class FmEngine implements MsClient.Listener {
         try { return new String(b, 0, n, "ascii").trim(); } catch (Exception e) { return ""; }
     }
 
-    // --- MsClient.Listener ---
     @Override public void onConnection(boolean connected) {
         note("com.syu.ms", connected ? "συνδέθηκε" : "αποσυνδέθηκε");
-        if (connected) ms.main(MsClient.C_APP_ID, MsClient.APP_RADIO);
     }
 
     @Override public void onUpdate(int module, int code, int[] ints, String[] strs) {
         if (module == MsClient.MAIN && code == MsClient.U_APP_ID && ints != null && ints.length > 0) {
             appId = ints[0] == MsClient.APP_RADIO;
-            note("appId (ήχος)", appId ? "ραδιόφωνο" : String.valueOf(ints[0]));
+            note("appId κατάσταση", appId ? "ραδιόφωνο" : String.valueOf(ints[0]));
         }
     }
 }
