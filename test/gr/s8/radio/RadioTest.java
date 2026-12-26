@@ -52,7 +52,6 @@ public class RadioTest {
 
     @Before public void up() throws Exception {
         factoryAlive = true; org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "1"); setWoken(false, 0);
-        java.lang.reflect.Field smf = SystemMode.class.getDeclaredField("instance"); smf.setAccessible(true); smf.set(null, null);
         Ui.theme(true); setUpdates(null); main = new Module(); radio = new Module();
         IRemoteToolkit.Stub tk = new IRemoteToolkit.Stub() {
             public IRemoteModule getRemoteModule(int i) { return i == 0 ? main : radio; }
@@ -188,55 +187,6 @@ public class RadioTest {
         setWoken(true, 0); tap("Επιλογές"); find(latest().getWindow().getDecorView(), "έκδοση");
     }
     void rt(String s) throws Exception { radio.cbs.get(13).update(13, null, null, new String[]{s}); idle(50); }
-
-    @Test public void systemModeHostsTheFactoryRadio() throws Exception {
-        org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); setWoken(true, 0);
-        android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo(); pi.packageName = SystemMode.PKG;
-        Shadows.shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).installPackage(pi);
-        open(); radio.push(0, 65536); radio.push(1, 8800); idle(50);
-        tap("Επιλογές"); View d = latest().getWindow().getDecorView();
-        android.widget.Switch direct = (android.widget.Switch) find(d, "Άμεσος έλεγχος");
-        assertFalse(direct.isChecked());
-        org.robolectric.shadows.ShadowApplication app = Shadows.shadowOf(RuntimeEnvironment.getApplication());
-        while (app.getNextStartedService() != null) { /* drain MsClient's binds */ }
-        direct.performClick(); idle(50);
-        android.content.Intent svc = app.getNextStartedService();
-        assertEquals("gr.s8.radio.sys.RadioHostService", svc.getComponent().getClassName());
-        assertEquals("gr.s8.radio.sys.START", svc.getAction());
-        find(d, "Ξεκινάει ο άμεσος");
-        a.sendBroadcast(new android.content.Intent("gr.s8.radio.sys.STATUS").putExtra("ok", true).putExtra("error", "")); idle(50);
-        find(d, "Ενεργό"); latest().dismiss();
-        // the factory radio is never opened on the panel while hosting
-        setWoken(true, 0); c.pause().resume(); idle(100);
-        assertNull("no factory flash while hosting", app.getNextStartedActivity());
-        // turning it off stops the host
-        tap("Επιλογές"); d = latest().getWindow().getDecorView();
-        direct = (android.widget.Switch) find(d, "Άμεσος έλεγχος"); assertTrue(direct.isChecked());
-        while (app.getNextStartedService() != null) { /* drain */ }
-        direct.performClick(); idle(50);
-        android.content.Intent stop = app.getNextStartedService();
-        assertEquals("gr.s8.radio.sys.STOP", stop.getAction());
-        find(d, "Κλειστό"); latest().dismiss();
-    }
-
-    @Test public void systemModeNeedsInstallPermission() throws Exception {
-        org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); setWoken(true, 0);
-        Map<String, byte[]> files = new java.util.concurrent.ConcurrentHashMap<>();
-        fakeGitHub(files, Collections.synchronizedList(new ArrayList<>()));
-        byte[] host = new byte[5000]; new Random(2).nextBytes(host);
-        files.put(M, ("{\"app\":{\"version\":\"1\",\"code\":1,\"url\":\"https://x/a.apk\",\"sha256\":\"" + Updates.sha256(new byte[1])
-                + "\",\"size\":1},\"helper\":{\"version\":\"1\",\"code\":1,\"url\":\"https://x/h.apk\",\"sha256\":\""
-                + Updates.sha256(host) + "\",\"size\":" + host.length + "}}").getBytes());
-        Shadows.shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).setCanRequestPackageInstalls(false);
-        open(); tap("Επιλογές"); waitFor("Έχεις την τελευταία"); // updates.json loaded, helper known
-        View d = latest().getWindow().getDecorView();
-        ((android.widget.Switch) find(d, "Άμεσος έλεγχος")).performClick(); idle(50);
-        waitFor("Το Android χρειάζεται την άδειά σου για να εγκατασταθεί"); scrollTo("Άμεσος έλεγχος");
-        shot(latest().getWindow().getDecorView(), "system_permission");
-        find(latest().getWindow().getDecorView(), "Άδεια").performClick();
-        assertEquals("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Shadows.shadowOf(a).getNextStartedActivity().getAction());
-        latest().dismiss();
-    }
 
     @Test public void factoryRadioMissing() throws Exception {
         org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); factoryAlive = false;

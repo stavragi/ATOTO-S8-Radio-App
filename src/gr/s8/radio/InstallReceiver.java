@@ -13,9 +13,6 @@ public class InstallReceiver extends BroadcastReceiver {
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT); // "Do you want to update this app?"
             if (confirm != null) c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }
-        String pkg = i.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME);
-        String message = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-        if (SystemMode.PKG.equals(pkg) && SystemMode.peek() != null) SystemMode.peek().onInstallStatus(status, message);
-        else Updates.get(c).onInstallStatus(status, message);
+        Updates.get(c).onInstallStatus(status, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
     }
 }

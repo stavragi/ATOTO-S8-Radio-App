@@ -76,7 +76,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
     private ScaleView scale;
     private ImageView nowLogo;
     private Options options;
-    private SystemMode system;
     private Stations.Station pickFor;
 
     // ---- lifecycle ----
@@ -87,12 +86,10 @@ public class MainActivity extends Activity implements MsClient.Listener {
         applyTheme();
         stations = new Stations(prefs);
         ms = new MsClient(this, this);
-        system = SystemMode.get(this, prefs, Updates.get(this));
         logos = new Logos(this, stations, new Runnable() {
             @Override public void run() { render(); }
         });
         registerReceiver(factoryState, new IntentFilter("com.syu.radio.data"));
-        registerReceiver(hostStatus, new IntentFilter(SystemMode.ACTION_STATUS));
         ms.start();
         build();
     }
@@ -127,8 +124,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
             log("back in front");
             if (tuneTries > 0) ui.postDelayed(pendingTune, 800);
         }
-        if (relayed() && system.wanted()) { system.enable(); takeRadio(); }
-        else if (relayed() && ms.connected() && !woken) wake();
+        if (relayed() && ms.connected() && !woken) wake();
         else takeRadio();
         logos.autoFind();
     }
@@ -150,7 +146,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
         unregisterReceiver(factoryState);
-        unregisterReceiver(hostStatus);
         ms.stop();
         logos.close();
         super.onDestroy();
@@ -193,13 +188,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
                 stereo = received ? 1 : 0;
                 if (received || !prefs.contains("stereo")) allowStereo(received);
             }
-            render();
-        }
-    };
-
-    private final BroadcastReceiver hostStatus = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) {
-            system.onHostStatus(i.getBooleanExtra("ok", false), i.getStringExtra("error"));
             render();
         }
     };
@@ -254,8 +242,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
             }
             tuneTries++;
             if (tuneTries == 2 && SystemClock.elapsedRealtime() - wokenAt > 20000) {
-                if (system.active()) system.ensureRunning(); // the hidden host should still be driving it
-                else wake(); // its screen has been closed meanwhile; onResume tunes again
+                wake(); // its screen has been closed meanwhile; onResume tunes again
             } else if (tuneTries <= 3) {
                 pendingTune.run();
             } else {
@@ -362,7 +349,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
     @Override public void onConnection(boolean connected) {
         log(connected ? "connected" : "disconnected " + ms.lastError);
         if (!connected) appId = UNKNOWN;
-        else if (visible && relayed() && system.wanted()) system.enable();
         else if (visible && relayed() && !woken) wake();
         else if (visible) takeRadio();
         render();
@@ -580,8 +566,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
     /** What is wrong, or null. */
     private String problem() {
-        if (system.active() && system.state == SystemMode.State.FAILED) return system.error;
-        if (system.active() && !system.running()) return "Ξεκινάει ο άμεσος έλεγχος…";
         if (waking) return "Ξεκινάει ο δέκτης…";
         if (silent) return "Ο δέκτης δεν απαντά. Άνοιξε μία φορά το αρχικό ραδιόφωνο από τις επιλογές";
         if (ms.connected()) return null;
@@ -913,8 +897,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
         private final AlertDialog dialog;
         private final Updates updates = Updates.get(MainActivity.this);
         private final LinearLayout news = new LinearLayout(MainActivity.this);
-        private final LinearLayout sysNews = new LinearLayout(MainActivity.this);
-        private Switch directSwitch;
         private final Switch mute, stereoSwitch, locSwitch, rdsSwitch, afSwitch, taSwitch;
 
         Options() {
@@ -954,16 +936,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
                     else toast("Δεν βρέθηκε το αρχικό ραδιόφωνο");
                 }
             });
-            if (relayed()) { // only tuners driven by the factory app can be hosted invisibly
-                box.addView(new View(MainActivity.this), lp(FILL, 8, 0));
-                directSwitch = row(box, "Άμεσος έλεγχος δέκτη (χωρίς την εργοστασιακή)", new View.OnClickListener() {
-                    @Override public void onClick(View v) { system.setWanted(directSwitch.isChecked()); showSystem(); }
-                });
-                sysNews.setOrientation(LinearLayout.VERTICAL);
-                box.addView(sysNews, lp(FILL, WRAP, 0));
-                system.listener = new Runnable() { @Override public void run() { showSystem(); } };
-                showSystem();
-            }
             news.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams nl = lp(FILL, WRAP, 0);
             nl.topMargin = nl.bottomMargin = px(12);
@@ -984,35 +956,8 @@ public class MainActivity extends Activity implements MsClient.Listener {
             dialog = new AlertDialog.Builder(MainActivity.this).setTitle("Επιλογές ραδιοφώνου").setView(scrolling(box))
                     .setPositiveButton("Κλείσιμο", null).show();
             dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-                @Override public void onDismiss(DialogInterface x) { options = null; updates.listener = null; system.listener = null; }
+                @Override public void onDismiss(DialogInterface x) { options = null; updates.listener = null; }
             });
-        }
-
-        private void showSystem() {
-            sysNews.removeAllViews();
-            if (directSwitch != null) directSwitch.setChecked(system.wanted());
-            View.OnClickListener retry = new View.OnClickListener() {
-                @Override public void onClick(View v) { system.enable(); }
-            };
-            if (!system.wanted()) {
-                line(sysNews, system.installed() ? "Κλειστό. Το βοηθητικό είναι εγκατεστημένο αλλά ανενεργό."
-                        : "Κλειστό. Η εργοστασιακή ανοίγει στιγμιαία στην εκκίνηση.", Ui.MUTED, null, null);
-                return;
-            }
-            switch (system.state) {
-                case DOWNLOADING: line(sysNews, "Λήψη του βοηθητικού…", Ui.TEXT, null, null); break;
-                case NEEDS_PERMISSION:
-                    line(sysNews, "Το Android χρειάζεται την άδειά σου για να εγκατασταθεί το βοηθητικό.",
-                            Ui.WARNING, "Άδεια", new View.OnClickListener() {
-                        @Override public void onClick(View v) { system.openPermission(MainActivity.this); }
-                    });
-                    break;
-                case INSTALLING: line(sysNews, "Επιβεβαίωσε την εγκατάσταση του βοηθητικού.", Ui.TEXT, null, null); break;
-                case STARTING: line(sysNews, "Ξεκινάει ο άμεσος έλεγχος…", Ui.TEXT, null, null); break;
-                case RUNNING: line(sysNews, "Ενεργό. Η εργοστασιακή δεν ανοίγει πια.", Ui.ACCENT, null, null); break;
-                case FAILED: line(sysNews, system.error, Ui.WARNING, "Ξανά", retry); break;
-                default: line(sysNews, "Ξεκινάει…", Ui.TEXT, null, null);
-            }
         }
 
         private void showUpdates() {
@@ -1056,10 +1001,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
         }
 
         private void line(String message, int color, String button, View.OnClickListener click) {
-            line(news, message, color, button, click);
-        }
-
-        private void line(LinearLayout into, String message, int color, String button, View.OnClickListener click) {
             LinearLayout row = new LinearLayout(MainActivity.this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(px(56));
@@ -1073,7 +1014,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
                 l.leftMargin = px(12);
                 row.addView(outlined(button, click), l);
             }
-            into.addView(row);
+            news.addView(row);
         }
 
         private View theme(String label, final boolean light) {
@@ -1118,7 +1059,6 @@ public class MainActivity extends Activity implements MsClient.Listener {
             stereoSwitch.setChecked(relayed() ? stereoAllowed() : stereo == 1);
             locSwitch.setChecked(loc == 1);
             rdsSwitch.setChecked(rdsAllowed());
-            if (directSwitch != null) directSwitch.setChecked(system.wanted());
             if (afSwitch == null) return;
             afSwitch.setChecked(af == 1);
             taSwitch.setChecked(ta == 1);
