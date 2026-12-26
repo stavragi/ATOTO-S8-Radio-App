@@ -1,4 +1,4 @@
-# Ράδιο S8
+# ATOTO S8 Radio
 
 FM radio app for the ATOTO S8 head unit (FYT platform), with the look of
 [TEF6686 Android FM Radio](https://github.com/stavragi/TEF6686-Android-FM-Radio).
