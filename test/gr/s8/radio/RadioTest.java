@@ -168,6 +168,14 @@ public class RadioTest {
         st.performClick(); assertEquals("17[2]", last()); state("st", false); idle(3000); assertFalse(st.isChecked()); find("FM · Mono");
         st.performClick(); state("st", false); idle(3000); assertTrue("weak station: still allowed", st.isChecked()); latest().dismiss();
 
+        tap("Επιλογές"); d = latest().getWindow().getDecorView();
+        android.widget.Switch rds = (android.widget.Switch) find(d, "RDS");
+        assertTrue("on by default", rds.isChecked());
+        rds.performClick(); assertEquals("one relay = one toggle", "16[1]", last()); idle(3000);
+        assertFalse(rds.isChecked()); latest().dismiss(); state("loc", false); find("FM · RDS κλειστό");
+        tap("Επιλογές"); rds = (android.widget.Switch) find(latest().getWindow().getDecorView(), "RDS");
+        rds.performClick(); assertEquals("16[1]", last()); idle(3000); assertTrue(rds.isChecked()); latest().dismiss();
+
         String full = "ELA NA DEIS - MELINA ASLANIDOU  /  DIESI 101.3 GIATI ETSI MOU AR";
         rt("ELA NA DE"); rt(full); rt("ELA NA"); rt(null); assertEquals(full, ((TextView) get("text")).getText().toString());
         // the window under the unit's status bar is about 80 px shorter than the screen

@@ -62,7 +62,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
     // what the head unit last told us
     private int freq = UNKNOWN, band = UNKNOWN, appId = UNKNOWN;
-    private int stereo, loc, af, ta, search;
+    private int stereo, loc, af, ta, search, rds = 1;
     private String ps = "", radioText = "";
     private String range = "-";
 
@@ -197,6 +197,11 @@ public class MainActivity extends Activity implements MsClient.Listener {
     }
 
     private boolean stereoAllowed() { return prefs.getBoolean("stereo", true); }
+
+    // RDS the same way: the factory app does not report its RDS state, so remember what we asked for (default on).
+    private boolean rdsAllowed() { return relayed() ? prefs.getBoolean("rds", true) : rds == 1; }
+
+    private void allowRds(boolean on) { if (rdsAllowed() != on) prefs.edit().putBoolean("rds", on).apply(); }
 
     private void wake() {
         woken = waking = true;
@@ -385,6 +390,10 @@ public class MainActivity extends Activity implements MsClient.Listener {
                 case MsClient.U_AF: af = v[0]; break;
                 case MsClient.U_TA: ta = v[0]; break;
                 case MsClient.U_STEREO: stereo = v[0]; break;
+                case MsClient.U_RDS:
+                    rds = v[0];
+                    if (relayed()) prefs.edit().putBoolean("rds", v[0] == 1).apply();
+                    break;
                 case MsClient.U_SEARCH: search = v[0]; break;
                 case MsClient.U_LOC: loc = v[0]; break;
                 case MsClient.U_RANGE: range = Arrays.toString(v); break;
@@ -574,7 +583,8 @@ public class MainActivity extends Activity implements MsClient.Listener {
         String problem = problem(), line = fm || freq <= 0 ? "FM" : "AM";
         if (on && relayed()) line += stereoAllowed() ? "" : " · Mono"; // it does not say what each station is
         else if (on) line += stereo == 1 ? " · Stereo" : " · Mono";
-        if (on && !(ps + radioText).isEmpty()) line += " · RDS";
+        if (on && !rdsAllowed()) line += " · RDS κλειστό";
+        else if (on && !(ps + radioText).isEmpty()) line += " · RDS";
         if (on && loc == 1) line += " · LOC";
         if (!on) line += " · Σε παύση";
         label.setText(problem != null ? problem : line);
@@ -887,7 +897,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
         private final AlertDialog dialog;
         private final Updates updates = Updates.get(MainActivity.this);
         private final LinearLayout news = new LinearLayout(MainActivity.this);
-        private final Switch mute, stereoSwitch, locSwitch, afSwitch, taSwitch;
+        private final Switch mute, stereoSwitch, locSwitch, rdsSwitch, afSwitch, taSwitch;
 
         Options() {
             LinearLayout box = column();
@@ -902,6 +912,13 @@ public class MainActivity extends Activity implements MsClient.Listener {
             });
             stereoSwitch = row(box, "Stereo", tuner(MsClient.C_STEREO));
             locSwitch = row(box, "Μόνο ισχυροί σταθμοί (LOC)", tuner(MsClient.C_LOC));
+            rdsSwitch = row(box, "RDS", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (relayed()) { allowRds(!rdsAllowed()); send(MsClient.C_RDS, 1); } // one relay = one toggle
+                    else send(MsClient.C_RDS, MsClient.SWITCH);
+                    later();
+                }
+            });
             if (!relayed()) { // the factory app ignores these two when they come from outside
                 afSwitch = row(box, "Εναλλακτικές συχνότητες (AF)", tuner(MsClient.C_AF));
                 taSwitch = row(box, "Δελτία κίνησης (TA)", tuner(MsClient.C_TA));
@@ -1041,6 +1058,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
             mute.setChecked(!playing());
             stereoSwitch.setChecked(relayed() ? stereoAllowed() : stereo == 1);
             locSwitch.setChecked(loc == 1);
+            rdsSwitch.setChecked(rdsAllowed());
             if (afSwitch == null) return;
             afSwitch.setChecked(af == 1);
             taSwitch.setChecked(ta == 1);
