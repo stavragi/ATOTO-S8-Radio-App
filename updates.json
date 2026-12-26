@@ -1,9 +1,9 @@
 {
     "app": {
-        "version": "0.4",
-        "code": 4,
-        "url": "https://raw.githubusercontent.com/stavragi/ATOTO-S8-Radio-App/df2907aab55c21b42142039d987f1a19a247f505/apk/S8Radio.apk",
-        "sha256": "db5816282ac1c31e67ee7b883673e41e5e17b5de77a3aa21fc95ba16dee64fce",
+        "version": "0.5",
+        "code": 5,
+        "url": "https://raw.githubusercontent.com/stavragi/ATOTO-S8-Radio-App/911c0dfd92f741a8f5483ea38eb4a7814f09e6e8/apk/S8Radio.apk",
+        "sha256": "5b57c1077a74cb707e113cdc698d7688b94bdec58365450ec30b26a1f9e6982e",
         "size": 62120
     }
 }
