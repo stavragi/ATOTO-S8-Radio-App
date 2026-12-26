@@ -234,6 +234,11 @@ public class RadioTest {
         for (int i = 0; i < 300; i++) { idle(20); View v = find(latest().getWindow().getDecorView(), s); if (v != null) return v; Thread.sleep(50); }
         fail("never showed: " + s); return null;
     }
+    void scrollTo(String s) {
+        View v = find(latest().getWindow().getDecorView(), s), p = v; int y = 0;
+        while (!(p instanceof android.widget.ScrollView)) { y += p.getTop(); p = (View) p.getParent(); }
+        p.scrollTo(0, y);
+    }
     static byte[] manifest(int code, byte[] apk, int size) { return ("{\"app\":{\"version\":\"9.9\",\"code\":" + code + ",\"url\":\"https://x/a.apk\",\"sha256\":\"" + Updates.sha256(apk) + "\",\"size\":" + size + "}}").getBytes(); }
     static final String M = "/stavragi/ATOTO-S8-Radio-App/main/updates.json";
 
@@ -245,7 +250,7 @@ public class RadioTest {
         files.put(M, manifest(1, apk, apk.length)); waitFor("Ξανά").performClick(); waitFor("Έχεις την τελευταία");
         files.put(M, manifest(99, apk, apk.length)); waitFor("Έλεγχος ξανά").performClick(); waitFor("Υπάρχει η έκδοση 9.9");
         org.robolectric.shadows.ShadowPackageManager pm = Shadows.shadowOf(a.getPackageManager());
-        pm.setCanRequestPackageInstalls(false); waitFor("Εγκατάσταση").performClick(); waitFor("Το Android χρειάζεται"); shot(latest().getWindow().getDecorView(), "upd_permission");
+        pm.setCanRequestPackageInstalls(false); waitFor("Εγκατάσταση").performClick(); waitFor("Το Android χρειάζεται"); scrollTo("Ενημερώσεις"); shot(latest().getWindow().getDecorView(), "upd_permission");
         waitFor("Άδεια").performClick(); assertEquals("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Shadows.shadowOf(a).getNextStartedActivity().getAction());
         pm.setCanRequestPackageInstalls(true);
         files.put("/a.apk", new byte[apk.length]); waitFor("Εγκατάσταση").performClick(); waitFor("Η ενημέρωση δεν εγκαταστάθηκε: Η λήψη αλλοιώθηκε"); assertEquals(0, installed.size());
@@ -273,7 +278,7 @@ public class RadioTest {
         org.junit.Assume.assumeTrue(Boolean.getBoolean("live"));
         final List<byte[]> installed = Collections.synchronizedList(new ArrayList<>());
         Updates u = new Updates(RuntimeEnvironment.getApplication()) { @Override void startInstall(byte[] apk) { installed.add(apk); } };
-        setUpdates(u); open(); tap("Επιλογές"); waitFor("Έχεις την τελευταία"); shot(latest().getWindow().getDecorView(), "upd_live");
+        setUpdates(u); open(); tap("Επιλογές"); waitFor("Έχεις την τελευταία"); scrollTo("Ενημερώσεις"); shot(latest().getWindow().getDecorView(), "upd_live");
         java.lang.reflect.Field f = Updates.class.getDeclaredField("code"); f.setAccessible(true); f.setInt(u, 1); // as if an older app
         Shadows.shadowOf(a.getPackageManager()).setCanRequestPackageInstalls(true);
         waitFor("Έλεγχος ξανά").performClick(); waitFor("Εγκατάσταση").performClick(); waitFor("Το Android ζητά");
