@@ -140,7 +140,7 @@ public class RadioTest {
     @Test public void type4WakesTheFactoryRadio() throws Exception {
         org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); factoryAlive = false;
         open(); radio.push(0, 65536); radio.push(1, 8800); idle(50); find("Ξεκινάει ο δέκτης"); shot("waking");
-        factoryOpensAndWeReturn(); find("FM · Mono");
+        factoryOpensAndWeReturn(); find("FM");
         tap("ΡΥΘΜΟΣ"); assertEquals("13[1, 9490]", last()); int n = radio.cmds.size();
         assertEquals("94.9", ((TextView) get("frequency")).getText().toString());
         idle(20000); assertEquals("confirmed, so not repeated", n, radio.cmds.size());
@@ -151,14 +151,39 @@ public class RadioTest {
         assertEquals("88.0", ((TextView) get("frequency")).getText().toString());
         // it never answers: say so, and stop
         factoryAlive = false; tap("ΔΙΕΣΗ"); idle(10000); find("Ο δέκτης δεν απαντά"); n = radio.cmds.size(); idle(20000); assertEquals(n, radio.cmds.size());
-        factoryAlive = true; tap("ΔΙΕΣΗ"); find("FM · Mono");
+        factoryAlive = true; tap("ΔΙΕΣΗ"); assertNull(find(a.getWindow().getDecorView(), "Ο δέκτης δεν"));
         radio.push(0, 0); radio.push(1, 720); idle(50); tap("ΜΕΝΤΑ"); assertEquals("33[28, 27]", last());
     }
+
+    void state(String key, boolean v) { a.sendBroadcast(new android.content.Intent("com.syu.radio.data").putExtra(key, v)); idle(50); }
+
+    @Test public void type4SwitchesAndText() throws Exception {
+        org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); setWoken(true, 0);
+        open(); radio.push(0, 65536); radio.push(1, 10130); state("loc", true); state("st", true); find("FM · LOC");
+        tap("Επιλογές"); View d = latest().getWindow().getDecorView();
+        android.widget.Switch loc = (android.widget.Switch) find(d, "Μόνο ισχυροί"), st = (android.widget.Switch) find(d, "Stereo");
+        assertTrue(loc.isChecked()); assertTrue(st.isChecked());
+        loc.performClick(); assertEquals("18[2]", last()); state("loc", false); idle(3000); assertFalse(loc.isChecked());
+        loc.performClick(); state("loc", true); idle(3000); assertTrue(loc.isChecked());
+        st.performClick(); assertEquals("17[2]", last()); state("st", false); idle(3000); assertFalse(st.isChecked()); find("FM · Mono");
+        st.performClick(); state("st", false); idle(3000); assertTrue("weak station: still allowed", st.isChecked()); latest().dismiss();
+
+        String full = "ELA NA DEIS - MELINA ASLANIDOU  /  DIESI 101.3 GIATI ETSI MOU AR";
+        rt("ELA NA DE"); rt(full); rt("ELA NA"); rt(null); assertEquals(full, ((TextView) get("text")).getText().toString());
+        // the window under the unit's status bar is about 80 px shorter than the screen
+        View root = (View) ((View) get("grid")).getParent(); root.measure(1024 | 1 << 30, 520 | 1 << 30); root.layout(0, 0, 1024, 520);
+        TextView t = (TextView) get("text"); assertTrue(t.getLayout().getHeight() + " in " + t.getHeight(), t.getLayout().getHeight() <= t.getHeight());
+        assertEquals(full.length(), t.getLayout().getLineEnd(t.getLineCount() - 1)); shot(root, "short_window");
+        rt("NEO TRAGOUDI"); assertEquals("NEO TRAGOUDI", t.getText().toString());
+        tap("ΡΥΘΜΟΣ"); assertEquals("", t.getText().toString());
+        setWoken(true, 0); tap("Επιλογές"); find(latest().getWindow().getDecorView(), "έκδοση");
+    }
+    void rt(String s) throws Exception { radio.cbs.get(13).update(13, null, null, new String[]{s}); idle(50); }
 
     @Test public void factoryRadioMissing() throws Exception {
         org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); factoryAlive = false;
         open(); radio.push(0, 65536); radio.push(1, 8800); c.pause().resume(); // the invisible screen came and went
-        idle(6000); find("FM · Mono");
+        idle(6000); find("FM"); assertNull(find(a.getWindow().getDecorView(), "Ξεκινάει"));
     }
 
     @Test public void amGoesToFmFirst() {

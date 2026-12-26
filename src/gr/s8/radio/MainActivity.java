@@ -3,9 +3,11 @@ package gr.s8.radio;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -46,6 +48,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayDeque<String> log = new ArrayDeque<String>();
+    private final ArrayDeque<String> rdsLog = new ArrayDeque<String>();
     private final TreeSet<Integer> tunerPresets = new TreeSet<Integer>();
     private final AudioManager.OnAudioFocusChangeListener focus = new AudioManager.OnAudioFocusChangeListener() {
         @Override public void onAudioFocusChange(int change) { log("focus " + change); }
@@ -86,6 +89,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
         logos = new Logos(this, stations, new Runnable() {
             @Override public void run() { render(); }
         });
+        registerReceiver(factoryState, new IntentFilter("com.syu.radio.data"));
         ms.start();
         build();
     }
@@ -141,6 +145,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        unregisterReceiver(factoryState);
         ms.stop();
         logos.close();
         super.onDestroy();
@@ -163,6 +168,35 @@ public class MainActivity extends Activity implements MsClient.Listener {
         String type = tunerType();
         return type.equals("3") || type.equals("4");
     }
+
+    /**
+     * The factory app never tells the service about LOC and stereo; it broadcasts them, for its home screen widget.
+     * "loc" is the setting itself. "st" says that stereo is being received, so true proves that stereo is allowed,
+     * but false may just be a weak or mono station: after a tap we then rely on what we asked for.
+     */
+    private final BroadcastReceiver factoryState = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (!relayed()) return;
+            if (i.hasExtra("loc")) {
+                int now = i.getBooleanExtra("loc", false) ? 1 : 0;
+                if (now != loc) log("← loc " + now);
+                loc = now;
+            }
+            if (i.hasExtra("st")) {
+                boolean received = i.getBooleanExtra("st", false);
+                if (received != (stereo == 1)) log("← st " + received);
+                stereo = received ? 1 : 0;
+                if (received || !prefs.contains("stereo")) allowStereo(received);
+            }
+            render();
+        }
+    };
+
+    private void allowStereo(boolean on) {
+        if (!prefs.contains("stereo") || stereoAllowed() != on) prefs.edit().putBoolean("stereo", on).apply();
+    }
+
+    private boolean stereoAllowed() { return prefs.getBoolean("stereo", true); }
 
     private void wake() {
         woken = waking = true;
@@ -321,8 +355,15 @@ public class MainActivity extends Activity implements MsClient.Listener {
         if (module == MsClient.RADIO && (code == MsClient.U_PS || code == MsClient.U_TEXT)) {
             String t = s != null && s.length > 0 && s[0] != null ? s[0].trim() : "";
             if (t.startsWith("--")) t = ""; // the tuner's placeholder for "no RDS"
-            if (code == MsClient.U_PS) ps = t;
-            else radioText = t;
+            if (code == MsClient.U_PS) {
+                ps = t;
+            } else {
+                rdsLog.addFirst(new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + freq + " ("
+                        + t.length() + ") " + visible(t));
+                while (rdsLog.size() > 8) rdsLog.removeLast();
+                // the text arrives in pieces and starts over at times: keep the longer one until something else comes
+                if (!relayed() || !radioText.startsWith(t)) radioText = t;
+            }
             render();
             return;
         }
@@ -353,6 +394,16 @@ public class MainActivity extends Activity implements MsClient.Listener {
             }
         }
         render();
+    }
+
+    /** Shows what a plain text view would hide. */
+    private static String visible(String s) {
+        StringBuilder b = new StringBuilder();
+        for (char c : s.toCharArray()) {
+            if (c < ' ' || c == 127 || c == 0xFFFD) b.append(String.format(Locale.US, "<%X>", (int) c));
+            else b.append(c);
+        }
+        return b.toString();
     }
 
     private void log(String line) {
@@ -443,8 +494,8 @@ public class MainActivity extends Activity implements MsClient.Listener {
         frequency.setIncludeFontPadding(false);
         fit(frequency, 40, 132);
         now.addView(frequency, lp(0, FILL, 1));
-        LinearLayout.LayoutParams nl = lp(FILL, 132, 0);
-        nl.topMargin = px(16);
+        LinearLayout.LayoutParams nl = lp(FILL, 112, 0);
+        nl.topMargin = px(6);
         p.addView(now, nl);
 
         stationName = text(45, Ui.ACCENT, true);
@@ -454,7 +505,10 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
         text = text(20, Ui.TEXT, false);
         text.setSingleLine(false);
-        text.setMaxLines(3);
+        text.setMaxLines(4);
+        text.setEllipsize(null);
+        // the unit's tall status bar leaves little room here: shrink instead of losing the last lines
+        text.setAutoSizeTextTypeUniformWithConfiguration(px(12), px(20), 1, android.util.TypedValue.COMPLEX_UNIT_PX);
         text.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams tl = lp(FILL, 0, 1);
         tl.topMargin = px(8);
@@ -518,7 +572,8 @@ public class MainActivity extends Activity implements MsClient.Listener {
         }
 
         String problem = problem(), line = fm || freq <= 0 ? "FM" : "AM";
-        if (on) line += stereo == 1 ? " · Stereo" : " · Mono";
+        if (on && relayed()) line += stereoAllowed() ? "" : " · Mono"; // it does not say what each station is
+        else if (on) line += stereo == 1 ? " · Stereo" : " · Mono";
         if (on && !(ps + radioText).isEmpty()) line += " · RDS";
         if (on && loc == 1) line += " · LOC";
         if (!on) line += " · Σε παύση";
@@ -968,7 +1023,11 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
         private View.OnClickListener tuner(final int code) {
             return new View.OnClickListener() {
-                @Override public void onClick(View v) { send(code, MsClient.SWITCH); later(); }
+                @Override public void onClick(View v) {
+                    if (relayed() && code == MsClient.C_STEREO) allowStereo(!stereoAllowed());
+                    send(code, MsClient.SWITCH);
+                    later();
+                }
             };
         }
 
@@ -980,7 +1039,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
         void sync() {
             mute.setChecked(!playing());
-            stereoSwitch.setChecked(stereo == 1);
+            stereoSwitch.setChecked(relayed() ? stereoAllowed() : stereo == 1);
             locSwitch.setChecked(loc == 1);
             if (afSwitch == null) return;
             afSwitch.setChecked(af == 1);
@@ -1012,6 +1071,11 @@ public class MainActivity extends Activity implements MsClient.Listener {
         b.append("συχνότητα: ").append(freq).append(" · μπάντα: ").append(band).append(" · όρια: ").append(range)
                 .append("\nμνήμες: ").append(tunerPresets).append("\n\n");
         b.insert(b.length() - 1, "RDS: withrdsfn=" + prop("persist.fyt.withrdsfn") + " surport=" + prop("persist.fyt.fm.surport") + "\n");
+        if (!rdsLog.isEmpty()) {
+            b.append("κείμενα RDS:\n");
+            for (String s : rdsLog) b.append(s).append('\n');
+            b.append('\n');
+        }
         for (String s : log) b.append(s).append('\n');
         return b.toString();
     }
