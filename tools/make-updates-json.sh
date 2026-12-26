@@ -14,7 +14,7 @@ APK=apk/S8Radio.apk
 [ -z "$(git status --porcelain -- $APK)" ] || { echo "Commit $APK first (step 2)."; exit 1; }
 git fetch -q origin main
 COMMIT=$(git log -1 --format=%H -- $APK)
-git merge-base --is-ancestor "$COMMIT" origin/main || { echo "Push the commit to main first (step 2)."; exit 1; }
+git merge-base --is-ancestor "$COMMIT" FETCH_HEAD || { echo "Push the commit to main first (step 2)."; exit 1; }
 BADGING=$(aapt dump badging $APK | head -1)
 cat > updates.json <<J
 {
