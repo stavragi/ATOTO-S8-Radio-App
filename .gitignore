@@ -1,0 +1,6 @@
+out/
+# The signing key never goes to GitHub.
+*.keystore
+*.keystore.pass
+*.idsig
+*.zip

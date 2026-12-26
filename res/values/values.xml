@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ράδιο S8</string>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg</item>
+        <item name="android:colorAccent">#5DCAA5</item>
+        <item name="android:statusBarColor">#15171B</item>
+        <item name="android:navigationBarColor">#15171B</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
+    </style>
+    <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog</item>
+        <item name="android:colorAccent">#5DCAA5</item>
+        <item name="android:textColorPrimary">#ECEAE4</item>
+    </style>
+    <style name="App.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#0B7A5B</item>
+        <item name="android:alertDialogTheme">@style/Dialog.Light</item>
+    </style>
+    <style name="Dialog.Light" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_light</item>
+        <item name="android:colorAccent">#0B7A5B</item>
+        <item name="android:textColorPrimary">#1B1E23</item>
+    </style>
+</resources>
