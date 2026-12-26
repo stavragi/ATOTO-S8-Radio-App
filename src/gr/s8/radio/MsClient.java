@@ -24,8 +24,10 @@ final class MsClient implements ServiceConnection {
 
     // radio module: commands
     static final int C_SEEK_UP = 5, C_SEEK_DOWN = 6, C_BAND = 11, C_FREQ = 13,
-            C_STEREO = 17, C_LOC = 18, C_TA = 19, C_AF = 20;
+            C_STEREO = 17, C_LOC = 18, C_TA = 19, C_AF = 20, C_RELAY = 33;
     static final int FREQ_DIRECT = 1, FREQ_DIRECT_MCU = 3, SWITCH = 2, BAND_FM1 = 65536;
+    /** Arguments of C_RELAY on a type 4 tuner: "tell the factory app (update 28) to go to FM1 (27)". */
+    static final int[] RELAY_FM1 = {28, 27};
 
     // radio module: updates
     static final int U_BAND = 0, U_FREQ = 1, U_AREA = 2, U_PRESET = 4, U_AF = 6, U_TA = 9,

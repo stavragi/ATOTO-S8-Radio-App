@@ -36,7 +36,7 @@ public class RadioTest {
         public void cmd(int c, int[] i, float[] f, String[] s) {
             cmds.add(c + Arrays.toString(i));
             if (this == main && c == 0) { if (ignoreFirst) ignoreFirst = false; else push(0, i[0]); }
-            if (this == radio && c == 13) push(1, i[1]);
+            if (this == radio && c == 13 && factoryAlive) push(1, i[1]);
         }
         public ModuleObject get(int c, int[] i, float[] f, String[] s) { return null; }
         public void register(IModuleCallback cb, int code, int now) { cbs.put(code, cb); }
@@ -46,10 +46,12 @@ public class RadioTest {
         }
     }
     static Module main, radio;
+    static boolean factoryAlive; // type 4 tuners answer only while the factory radio's screen exists
     ActivityController<MainActivity> c;
     MainActivity a;
 
     @Before public void up() throws Exception {
+        factoryAlive = true; org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "1"); setWoken(false, 0);
         Ui.theme(true); setUpdates(null); main = new Module(); radio = new Module();
         IRemoteToolkit.Stub tk = new IRemoteToolkit.Stub() {
             public IRemoteModule getRemoteModule(int i) { return i == 0 ? main : radio; }
@@ -115,6 +117,48 @@ public class RadioTest {
         tap("Αναζήτηση προς τα πάνω"); assertEquals("5null", radio.cmds.get(radio.cmds.size() - 1));
         tap("Παύση"); assertEquals("0[0]", main.cmds.get(main.cmds.size() - 1)); find("FM · Σε παύση");
         tap("Αναπαραγωγή"); assertEquals("0[1]", main.cmds.get(main.cmds.size() - 1));
+    }
+
+    void setWoken(boolean w, long at) throws Exception {
+        java.lang.reflect.Field f = MainActivity.class.getDeclaredField("woken"); f.setAccessible(true); f.set(null, w);
+        f = MainActivity.class.getDeclaredField("wokenAt"); f.setAccessible(true); f.set(null, at);
+    }
+    /** What Android does when we open the factory radio: checks both hops, then comes back to us. */
+    void factoryOpensAndWeReturn() {
+        android.content.Intent hop = Shadows.shadowOf(a).getNextStartedActivity();
+        assertEquals(WakeActivity.class.getName(), hop.getComponent().getClassName());
+        WakeActivity w = Robolectric.buildActivity(WakeActivity.class, hop).create().get(); assertTrue(w.isFinishing());
+        assertEquals("com.syu.radio.act.ActRadio", Shadows.shadowOf(w).getNextStartedActivity().getComponent().getClassName());
+        c.pause().stop(); factoryAlive = true; idle(1400);
+        assertNull("waits for its tuner page", Shadows.shadowOf(a).getNextStartedActivity());
+        idle(200);
+        assertEquals(MainActivity.class.getName(), Shadows.shadowOf(a).getNextStartedActivity().getComponent().getClassName());
+        c.restart().start().resume(); idle(900);
+    }
+    String last() { return radio.cmds.get(radio.cmds.size() - 1); }
+
+    @Test public void type4WakesTheFactoryRadio() throws Exception {
+        org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); factoryAlive = false;
+        open(); radio.push(0, 65536); radio.push(1, 8800); idle(50); find("Ξεκινάει ο δέκτης"); shot("waking");
+        factoryOpensAndWeReturn(); find("FM · Mono");
+        tap("ΡΥΘΜΟΣ"); assertEquals("13[1, 9490]", last()); int n = radio.cmds.size();
+        assertEquals("94.9", ((TextView) get("frequency")).getText().toString());
+        idle(20000); assertEquals("confirmed, so not repeated", n, radio.cmds.size());
+        c.pause().resume(); idle(100); assertNull("once per process", Shadows.shadowOf(a).getNextStartedActivity());
+        tap("Επιλογές"); assertNull(find(latest().getWindow().getDecorView(), "Εναλλακτικές")); shot(latest().getWindow().getDecorView(), "type4_options"); latest().dismiss();
+        // later someone closes the factory radio: the next tap brings it back and still tunes
+        factoryAlive = false; tap("ΜΕΝΤΑ"); idle(3100); factoryOpensAndWeReturn();
+        assertEquals("88.0", ((TextView) get("frequency")).getText().toString());
+        // it never answers: say so, and stop
+        factoryAlive = false; tap("ΔΙΕΣΗ"); idle(10000); find("Ο δέκτης δεν απαντά"); n = radio.cmds.size(); idle(20000); assertEquals(n, radio.cmds.size());
+        factoryAlive = true; tap("ΔΙΕΣΗ"); find("FM · Mono");
+        radio.push(0, 0); radio.push(1, 720); idle(50); tap("ΜΕΝΤΑ"); assertEquals("33[28, 27]", last());
+    }
+
+    @Test public void factoryRadioMissing() throws Exception {
+        org.robolectric.shadows.ShadowSystemProperties.override("sys.fyt.radio_type", "4"); factoryAlive = false;
+        open(); radio.push(0, 65536); radio.push(1, 8800); c.pause().resume(); // the invisible screen came and went
+        idle(6000); find("FM · Mono");
     }
 
     @Test public void amGoesToFmFirst() {

@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -113,8 +114,23 @@ public class MainActivity extends Activity implements MsClient.Listener {
         super.onResume();
         visible = true;
         stoppedByUser = false;
-        takeRadio();
+        if (waking && left) { // back from the factory radio's screen
+            waking = false;
+            ui.removeCallbacks(comeBack);
+            log("back in front");
+            if (tuneTries > 0) ui.postDelayed(pendingTune, 800);
+        }
+        if (relayed() && ms.connected() && !woken) wake();
+        else takeRadio();
         logos.autoFind();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (!waking) return;
+        left = true; // its screen is up; it loads the tuner page half a second later
+        ui.removeCallbacks(comeBack);
+        ui.postDelayed(comeBack, 1500);
     }
 
     @Override protected void onPause() {
@@ -133,6 +149,70 @@ public class MainActivity extends Activity implements MsClient.Listener {
     @Override public void onBackPressed() {
         moveTaskToBack(true); // the radio keeps playing, like any music app
     }
+
+    // ---- tuners driven by the factory app (type 3 and 4) ----
+
+    // There the service only passes our commands on to com.syu.radio, which obeys them as long as its screen
+    // exists, even in the background. So that screen is opened once, and we return to the front.
+    private static boolean woken; // per process
+    private static long wokenAt;
+    private boolean waking, left, silent;
+    private int comeBackTries, tuneTries;
+
+    private static boolean relayed() {
+        String type = tunerType();
+        return type.equals("3") || type.equals("4");
+    }
+
+    private void wake() {
+        woken = waking = true;
+        left = false;
+        comeBackTries = 0;
+        wokenAt = SystemClock.elapsedRealtime();
+        log("opening the factory radio");
+        startActivity(new Intent(this, WakeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        ui.removeCallbacks(comeBack);
+        ui.postDelayed(comeBack, 5000);
+        render();
+    }
+
+    private final Runnable comeBack = new Runnable() {
+        @Override public void run() {
+            if (visible) { // never left: the factory radio did not open
+                waking = false;
+                takeRadio();
+                render();
+                return;
+            }
+            if (++comeBackTries > 3) { // Android refused; the driver returns by hand and all works from then on
+                log("could not come back");
+                return;
+            }
+            startActivity(new Intent(MainActivity.this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    /** Nobody reports a lost command, so see whether the frequency really changed. */
+    private final Runnable confirmTune = new Runnable() {
+        @Override public void run() {
+            if (freq == pendingFreq || !visible || stoppedByUser) {
+                tuneTries = 0;
+                return;
+            }
+            tuneTries++;
+            if (tuneTries == 2 && SystemClock.elapsedRealtime() - wokenAt > 20000) {
+                wake(); // its screen has been closed meanwhile; onResume tunes again
+            } else if (tuneTries <= 3) {
+                pendingTune.run();
+            } else {
+                tuneTries = 0;
+                silent = true;
+                render();
+            }
+        }
+    };
 
     // ---- radio ----
 
@@ -175,10 +255,11 @@ public class MainActivity extends Activity implements MsClient.Listener {
             stoppedByUser = false;
             takeRadio();
         }
-        ui.removeCallbacks(pendingTune);
+        cancelTune();
         pendingFreq = f;
         if (band >= 0 && band < MsClient.BAND_FM1) { // on AM: go to FM first
-            send(MsClient.C_BAND, MsClient.BAND_FM1);
+            if (tunerType().equals("4")) send(MsClient.C_RELAY, MsClient.RELAY_FM1);
+            else send(MsClient.C_BAND, MsClient.BAND_FM1);
             ui.postDelayed(pendingTune, 500);
         } else {
             pendingTune.run();
@@ -188,11 +269,19 @@ public class MainActivity extends Activity implements MsClient.Listener {
     private int pendingFreq;
     private final Runnable pendingTune = new Runnable() {
         @Override public void run() {
-            String type = tunerType();
-            boolean mcu = !type.equals("3") && !type.equals("4");
-            send(MsClient.C_FREQ, mcu ? MsClient.FREQ_DIRECT_MCU : MsClient.FREQ_DIRECT, pendingFreq);
+            boolean relayed = relayed();
+            send(MsClient.C_FREQ, relayed ? MsClient.FREQ_DIRECT : MsClient.FREQ_DIRECT_MCU, pendingFreq);
+            if (!relayed) return;
+            ui.removeCallbacks(confirmTune);
+            ui.postDelayed(confirmTune, 1500);
         }
     };
+
+    private void cancelTune() {
+        ui.removeCallbacks(pendingTune);
+        ui.removeCallbacks(confirmTune);
+        tuneTries = 0;
+    }
 
     private void send(int code, int... ints) {
         log("→ radio " + code + " " + Arrays.toString(ints));
@@ -221,6 +310,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
     @Override public void onConnection(boolean connected) {
         log(connected ? "connected" : "disconnected " + ms.lastError);
         if (!connected) appId = UNKNOWN;
+        else if (visible && relayed() && !woken) wake();
         else if (visible) takeRadio();
         render();
     }
@@ -249,6 +339,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
                 case MsClient.U_FREQ:
                     if (freq != v[0]) ps = radioText = ""; // RDS of the station we left
                     freq = v[0];
+                    silent = false;
                     break;
                 case MsClient.U_AF: af = v[0]; break;
                 case MsClient.U_TA: ta = v[0]; break;
@@ -396,6 +487,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
         return new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (!playing()) { stoppedByUser = false; takeRadio(); }
+                cancelTune();
                 send(code);
             }
         };
@@ -411,8 +503,8 @@ public class MainActivity extends Activity implements MsClient.Listener {
 
     /** What is wrong, or null. */
     private String problem() {
-        String type = tunerType();
-        if (type.equals("3") || type.equals("4")) return "Τον δέκτη τον ελέγχει μόνο η αρχική εφαρμογή (τύπος " + type + ")";
+        if (waking) return "Ξεκινάει ο δέκτης…";
+        if (silent) return "Ο δέκτης δεν απαντά. Άνοιξε μία φορά το αρχικό ραδιόφωνο από τις επιλογές";
         if (ms.connected()) return null;
         return ms.lastError.isEmpty() ? "Σύνδεση με τον δέκτη…" : "Δεν βρέθηκε η υπηρεσία ραδιοφώνου";
     }
@@ -755,8 +847,12 @@ public class MainActivity extends Activity implements MsClient.Listener {
             });
             stereoSwitch = row(box, "Stereo", tuner(MsClient.C_STEREO));
             locSwitch = row(box, "Μόνο ισχυροί σταθμοί (LOC)", tuner(MsClient.C_LOC));
-            afSwitch = row(box, "Εναλλακτικές συχνότητες (AF)", tuner(MsClient.C_AF));
-            taSwitch = row(box, "Δελτία κίνησης (TA)", tuner(MsClient.C_TA));
+            if (!relayed()) { // the factory app ignores these two when they come from outside
+                afSwitch = row(box, "Εναλλακτικές συχνότητες (AF)", tuner(MsClient.C_AF));
+                taSwitch = row(box, "Δελτία κίνησης (TA)", tuner(MsClient.C_TA));
+            } else {
+                afSwitch = taSwitch = null;
+            }
             box.addView(new View(MainActivity.this), lp(FILL, 12, 0));
             addButton(box, "Εισαγωγή μνημών από το αρχικό ραδιόφωνο", new View.OnClickListener() {
                 @Override public void onClick(View v) { importPresets(); }
@@ -886,6 +982,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
             mute.setChecked(!playing());
             stereoSwitch.setChecked(stereo == 1);
             locSwitch.setChecked(loc == 1);
+            if (afSwitch == null) return;
             afSwitch.setChecked(af == 1);
             taSwitch.setChecked(ta == 1);
         }
@@ -914,6 +1011,7 @@ public class MainActivity extends Activity implements MsClient.Listener {
                 .append(" · τύπος δέκτη: ").append(type.isEmpty() ? "άγνωστος" : type).append(" · appId: ").append(appId).append('\n');
         b.append("συχνότητα: ").append(freq).append(" · μπάντα: ").append(band).append(" · όρια: ").append(range)
                 .append("\nμνήμες: ").append(tunerPresets).append("\n\n");
+        b.insert(b.length() - 1, "RDS: withrdsfn=" + prop("persist.fyt.withrdsfn") + " surport=" + prop("persist.fyt.fm.surport") + "\n");
         for (String s : log) b.append(s).append('\n');
         return b.toString();
     }
