@@ -4,3 +4,5 @@ out/
 *.keystore.pass
 *.idsig
 *.zip
+out-helper/
+helper/out/

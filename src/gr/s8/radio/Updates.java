@@ -60,6 +60,8 @@ class Updates {
     Install install = Install.IDLE;
     /** The app on GitHub; null when updates.json lists none. */
     Release latest;
+    /** The system helper on GitHub; null when updates.json lists none. */
+    Release helper;
     int percent;
     String checkError = "", installError = "";
     /** Told about every change; the open options dialog, or null. */
@@ -95,21 +97,24 @@ class Updates {
         changed();
         io.execute(new Runnable() {
             @Override public void run() {
-                Release r = null;
+                Release r = null, h = null;
                 String error = null;
                 try {
-                    r = parse(new String(download(MANIFEST, 64 * 1024, false), "UTF-8"));
+                    String body = new String(download(MANIFEST, 64 * 1024, false), "UTF-8");
+                    r = parse(body);
+                    h = parseHelper(body);
                 } catch (JSONException e) {
                     error = "Το GitHub δεν έστειλε σωστά στοιχεία ενημέρωσης.";
                 } catch (IOException e) {
                     error = e.getMessage();
                 }
-                final Release found = r;
+                final Release found = r, foundHelper = h;
                 final String failed = error;
                 ui.post(new Runnable() {
                     @Override public void run() {
                         if (failed == null) {
                             latest = found;
+                            helper = foundHelper;
                             checkedAt = SystemClock.elapsedRealtime();
                         }
                         checkError = failed;
@@ -123,7 +128,15 @@ class Updates {
 
     /** The app part of updates.json, or null when it is missing or not safe to use. */
     static Release parse(String json) throws JSONException {
-        JSONObject o = new JSONObject(json).optJSONObject("app");
+        return release(new JSONObject(json).optJSONObject("app"));
+    }
+
+    /** The system-helper part of updates.json, or null when it is missing or not safe to use. */
+    static Release parseHelper(String json) throws JSONException {
+        return release(new JSONObject(json).optJSONObject("helper"));
+    }
+
+    private static Release release(JSONObject o) {
         if (o == null) return null;
         Release r = new Release();
         r.version = o.optString("version");
@@ -134,6 +147,9 @@ class Updates {
         return r.code > 0 && !r.version.isEmpty() && r.url.startsWith("https://")
                 && r.sha256.matches("[0-9a-f]{64}") && r.size > 0 && r.size <= MAX_APK ? r : null;
     }
+
+    /** Download for a caller such as {@link SystemMode}; same checks as an app update. */
+    byte[] fetch(String url, int max) throws IOException { return download(url, max, false); }
 
     void install() {
         if (install == Install.DOWNLOADING || !available()) return;
