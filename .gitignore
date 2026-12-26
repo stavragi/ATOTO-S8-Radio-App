@@ -4,3 +4,6 @@ out/
 *.keystore.pass
 *.idsig
 *.zip
+out-direct/
+direct/out/
+direct/S8RadioDirect.apk
